@@ -26,7 +26,7 @@ int main() {
              'e' /*parity 'n' -- no parity, 'o' -- odd parity, 'e' -- even parity, 's' -- space*/);
 
     std::string s;
-    const size_t n=16;
+    const size_t n=32;
     char buff[n];
     char in;
     while(true) {
@@ -43,7 +43,7 @@ int main() {
         buff[i] = s.c_str()[i];
       for(; i < n; i++)
         buff[i] = ' ';
-      port.send(buff, 16);
+      port.send(buff, n);
       std::cout << "sent!\n";
       i=0;
       
@@ -54,14 +54,16 @@ int main() {
           i++;
         } else
           break;
-        if(i==16)
+        if(i==n)
           break;
       }
 
-      if(i==16) {
-        for(i = 0; i < 16; i++)
+      if(i==n) {
+        for(i = 0; i < n; i++)
+          std::cout << tohex(buff[i]) << ' ';
+        std::cout << "| ";
+        for(i = 0; i < n; i++)
           std::cout << buff[i];
-//          std::cout << tohex(buff[i]) << ' ';
         std::cout << '\n';
       } else
         std::cout << "no responce... i=" << i << '\n';

@@ -328,6 +328,7 @@ struct stm32_bootloader {
       port.send((char*) &erase[1], 1);
       uint8_t cs = 0; // checksum
       port.send((char*) &cs, 1);
+      std::cout << "sent request for global erase\n";
     } else {
       uint16_t n = nbytes/STM_FLASH_PAGE_SIZE;
       uint8_t num[2];
@@ -347,13 +348,18 @@ struct stm32_bootloader {
 
       port.send((char*) page_numbers.data(), page_numbers.size());
       port.send((char*) &cs, 1);
+      std::cout << "requested to erase pages:";
+      for(auto pn : page_numbers)
+        std::cout << (unsigned int) pn << ' ';
+      std::cout << '\n';
     }
-  
+    std::cout << "waiting for responce on erase request...\n";
     port.recv(&res, 1);
     if(res!=ACK) {
       std::cerr << "failed to get ACK 2 " << (res==NACK ? "got NACK" : "got ???") << '\n';
       return false;
     }
+    std::cout << "erase is done\n";
     return true;
   }
   
@@ -397,7 +403,7 @@ bool stm32_go(const char* device = nullptr) {
   
   std::cout << "reset MCU now!!!\n";
   for(int i=0;i<8;i++) {
-    delay(500);
+    delay(100);
     std::cout << ' ' << i << std::flush;
   }
   std::cout << "hope you did it\n";
@@ -442,7 +448,7 @@ bool stm32_programm_go(const char* file, const char* device = nullptr) {
   
   std::cout << "reset MCU now!!!\n";
   for(int i=0;i<8;i++) {
-    delay(500);
+    delay(100);
     std::cout << ' ' << i << std::flush;
   }
   std::cout << "hope you did it\n";
@@ -452,21 +458,25 @@ bool stm32_programm_go(const char* file, const char* device = nullptr) {
     std::cout << "failed to connect to stm32 boot loader\n";
     return false;
   }
-  
+  std::cout << "start ok\n";
+
   if(!stm32.get()) {
     std::cout << "failed to get commmand list\n";
     return false;
   }
+  std::cout << "get ok\n";
 
   if(!stm32.getid()) {
     std::cout << "failed to get chip id\n";
     return false;
   }
+  std::cout << "getid ok\n";
 
   if(!stm32.getversion()) {
     std::cout << "failed to get protocol version\n";
     return false;
   }
+  std::cout << "getversion ok\n";
   
   std::ifstream binf(file, std::ios_base::binary);
   std::vector<uint8_t> buffer;
@@ -478,11 +488,13 @@ bool stm32_programm_go(const char* file, const char* device = nullptr) {
     std::cerr << "something gone wrong while reading binary or no such file\n";
     return false;
   }
-  
+  std::cout << "read file ok\n";
+
   if(!stm32.ext_erase(buffer.size())) {
     std::cout << "failed to erase chip\n";
     return false;
   }
+  std::cout << "erase ok\n";
   
   std::cout << "binary size is " << buffer.size() << '\n';
   const uint32_t chunk = STM_FLASH_PAGE_SIZE;

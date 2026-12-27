@@ -18,8 +18,6 @@
   #define PINPUT_MODE     (0x08) // output mode: 8 = [CNF]10 MODE[00]  Input mode + pull up / pull down mode
  
 
-
-
 #define FLASH_ACR       (*(volatile unsigned long*) FLASH_INTERFACE_BASE)
 
   /* RCC peripheral addresses*/
@@ -62,7 +60,9 @@ RCC_DCKCFGR 0x8C
 #define SYSCFG_EXTICR1    (*(volatile unsigned long*)(SYSCFG + 0x08))
 
 //CORTEX-M4 NTERNAL Peripherials
-#define NVIC_BASE       0xE000E000
+#define CORTEXm4BASE    0xE0000000
+
+#define NVIC_BASE       (CORTEXm4BASE + 0xE000)
 //enable disable
 #define NVIC_ISER0      (*(volatile unsigned long*)(NVIC_BASE + 0x100))
 #define NVIC_ISER1      (*(volatile unsigned long*)(NVIC_BASE + 0x104))
@@ -82,10 +82,16 @@ RCC_DCKCFGR 0x8C
 #define NVIC_IP         ((uint8_t*)(NVIC_BASE + 0x400))
 
 //Software trigger interrupt register
-#define NVIC_STIR       (*(volatile unsigned long*)(NVIC_BASE + 0xE00))
+#define NVIC_STIR       (*(volatile unsigned long*)(NVIC_BASE + 0xF00))
 
-#define SCB_BASE        0xE000ED00
+#define SCB_BASE        (CORTEXm4BASE + 0xED00)
 #define SCB_VTOR        (*(volatile unsigned long*)(SCB_BASE+0x08))
+#define SCB_CFSR        (*(volatile unsigned long*)(SCB_BASE+0x28))
+#define SCB_HFSR        (*(volatile unsigned long*)(SCB_BASE+0x2C))
+#define SCB_MMAR        (*(volatile unsigned long*)(SCB_BASE+0x34))
+#define SCB_BFAR        (*(volatile unsigned long*)(SCB_BASE+0x38))
+#define SCB_AFSR        (*(volatile unsigned long*)(SCB_BASE+0x3C))
+
 
 #define GPIOA_BASE      (PERIPH_BASE + 0x20000)
 #define GPIOB_BASE      (PERIPH_BASE + 0x20400)
@@ -180,3 +186,25 @@ typedef struct {
 } DMA;
 
 #define DMA2 ((volatile DMA*) (DMA2_BASE))
+
+#define ADC1_BASE     (PERIPH_BASE + 0x12000)
+
+typedef struct {
+  uint32_t SR; // EOC(1) conversion complete
+  uint32_t CR1; // RES (24:25) 00=12bit
+  uint32_t CR2;   // DMA(8) ADON(0) CONT(1) SWSTART(30) EOCS(10):conversion sequence complete
+  uint32_t SMPR1; // sample time for each channel 0=3 cycles (minimum) (maybe 15 cycles are needed for 12 bit conversion?
+  uint32_t SMPR2;
+  uint32_t JOFR[4];
+  uint32_t HTR;
+  uint32_t LTR;
+  uint32_t SQR1; //L[20:23] sequence length 0000 : 1 conversion
+  uint32_t SQR2; //
+  uint32_t SQR3; // 5 bits to mark channel number (0..18) that needs conversion at this sequence
+  uint32_t JSQR;
+  uint32_t JDR[4];
+  uint32_t DR; // data
+}ADC;
+
+#define ADC1 ((volatile ADC*) (ADC1_BASE))
+#define ADC_CCR (*(volatile uint32_t*) (ADC1_BASE+0x304)) // 17:16 prescaler 0:2 1:4 2:6 3:8 PCLK2/prescaler

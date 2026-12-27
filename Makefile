@@ -22,7 +22,7 @@ firmware.sym: firmware.elf Makefile
 	
 #arm-none-eabi-g++ firmware.cpp -MM
 firmware.o : firmware.cpp utils_common.h utils_401.h Makefile
-	arm-none-eabi-g++ -Os -c -fno-common -mcpu=cortex-m4 $< -o $@
+	arm-none-eabi-g++ -Os -c -fno-common -fno-builtin-memcpy -fnostdlib -fnostdin -mcpu=cortex-m4 $< -o $@
 
 bootloader: HOST_stm32_bootloader.cpp  HOST_stm32_bootloader.h HOST_uart.h HOST_utils.h HOST_delay.h Makefile
 	g++ -O3 $< -o $@

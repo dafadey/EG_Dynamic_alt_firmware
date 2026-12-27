@@ -58,13 +58,76 @@ int reset(void);
 void CPS(void); // crankshaft position sensor
 void TIM_int(void); // timer interrupt
 
+void small_delay()
+{
+	for(volatile uint32_t i=0;i<13;i++);
+}
+
+void delay(uint32_t count)
+{
+	for(volatile uint32_t i=0;i<count;i++)
+    small_delay();
+}
+
+void hfh(void){
+    GPIOB->ODR &= ~(1 << 12UL);
+    delay(7000);
+    GPIOB->ODR |= (1 << 12UL);
+    delay(7000);
+    GPIOB->ODR &= ~(1 << 12UL);
+    delay(13000);
+    GPIOB->ODR |= (1 << 12UL);
+    delay(13000);
+    GPIOB->ODR &= ~(1 << 12UL);
+    delay(17000);
+    GPIOB->ODR |= (1 << 12UL);
+    delay(17000);
+
+
+    for(int i=0;i<4;i++)
+      DMA_tx[i] = ((char*) SCB_CFSR)[i];
+    for(int i=0;i<4;i++)
+      DMA_tx[i+4] = ((char*) SCB_HFSR)[i];
+    for(int i=0;i<4;i++)
+      DMA_tx[i+8] = ((char*) SCB_MMAR)[i];
+    for(int i=0;i<4;i++)
+      DMA_tx[i+12] = ((char*) SCB_BFAR)[i];
+    if((DMA2->streams[7].SCR & 1) == 0) {
+      //USART1->SR &= ~(1<<6UL); // clear the TC
+      DMA2->streams[7].SNDTR = 16;
+      DMA2->HIFCR |= ((0b1111 << 24UL) | (1 << 22UL)); // huh it is really important to clear those! 
+      DMA2->streams[7].SCR |= 1; // enable stream
+      while((DMA2->streams[7].SCR & 1) == 0); //not sure if needed
+    }
+    while((DMA2->streams[7].SCR & 1) == 1);
+
+    for(int i=0;i<4;i++)
+      DMA_tx[i+0] = ((char*) SCB_AFSR)[i];
+    for(int i=0;i<4;i++)
+      DMA_tx[i+4] = 0xab;
+    for(int i=0;i<4;i++)
+      DMA_tx[i+8] = 0xcd;
+    for(int i=0;i<4;i++)
+      DMA_tx[i+12] = 0xef;
+
+    if((DMA2->streams[7].SCR & 1) == 0) {
+      //USART1->SR &= ~(1<<6UL); // clear the TC
+      DMA2->streams[7].SNDTR = 16;
+      DMA2->HIFCR |= ((0b1111 << 24UL) | (1 << 22UL)); // huh it is really important to clear those! 
+      DMA2->streams[7].SCR |= 1; // enable stream
+      while((DMA2->streams[7].SCR & 1) == 0); //not sure if needed
+    }
+
+    while((DMA2->streams[7].SCR & 1) == 1);
+}
+
 /* vector table */
 unsigned long *vector_table[] __attribute__((section(".vector_table"))) =
 {
     (unsigned long *) SRAM_END,    //   0x000 initial stack pointer
     (unsigned long *) reset,        //   0x004 main as Reset
     (unsigned long *) haltstub,    //   0x008 halt as NMI
-    (unsigned long *) haltstub,    //   0x00C halt as HardFailt
+    (unsigned long *) hfh,    //   0x00C halt as HardFailt
     (unsigned long *) haltstub,    //   0x010 halt as MemManage
     (unsigned long *) haltstub,    //   0x014 halt as BusFault
     (unsigned long *) haltstub,    //   0x018 halt as UsageFault
@@ -118,17 +181,6 @@ unsigned long *vector_table[] __attribute__((section(".vector_table"))) =
     (unsigned long *) stub,        //37 0x0D4 halt as USART1
 };
 
-void small_delay()
-{
-	for(volatile uint32_t i=0;i<13;i++);
-}
-
-void delay(uint32_t count)
-{
-	for(volatile uint32_t i=0;i<count;i++)
-    small_delay();
-}
-
 void TIM_int() {
   static int timState=0;
   TIM4->SR = 0;
@@ -145,7 +197,7 @@ void TIM_int() {
 void CPS() {
   static int count=0;
 	static int state=0;
-  if(EXTI_PR & 1) {
+  if((EXTI_PR & 1) == 1) {
 /*
 This register is write-1-to-clear (W1C), so never use |= on it — you would clear all pending flags that happen to be 1, including ones from other lines that arrived between the read and the write. Use a direct assignment with only the bit you intend to clear.
 */
@@ -158,8 +210,16 @@ This register is write-1-to-clear (W1C), so never use |= on it — you would cle
     }
     count++;
     state++;
-		EXTI_PR = 1; // reset corresponding pending bit (first bit in our case)
+    EXTI_PR = 1; // reset corresponding pending bit (first bit in our case)
   }
+  DSB
+  NOP
+  NOP
+  NOP
+  NOP
+  NOP
+  NOP
+  NOP
 }
 
 /*
@@ -180,6 +240,11 @@ int reset() {
     uint32_t to = (uint32_t) &__data_start__;
     for(; to < (uint32_t) &__data_end__; from++, to++)
       *((uint8_t*) to) = *from;
+    //also clear bss
+    volatile uint8_t zero = 0;
+    for(; to < (uint32_t) &__gcc_RAM_end__; to++)
+      *((uint8_t*) to) = zero;
+
   }
   
   DMA_tx_sz = 32;
@@ -192,12 +257,12 @@ int reset() {
   //revert to default if we got here from bootloader via go
   ENTER_CRITICAL
   SCB_VTOR = 0x08000000; // set interrupt vector table to 0 address in code (not SRAM) segment (basically it is default setting)
-  asm volatile("dsb"); // data sync barrier 
+  DSB
   LEAVE_CRITICAL
   
   //---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK
 
-  FLASH_ACR |= 0b100000010; // prefetch + two wait states
+  FLASH_ACR |= 0b100000010; // prefetch + three wait states
   DSB
   
 	//switch to HSE
@@ -219,14 +284,18 @@ int reset() {
   while((RCC_CR & (1 << 25UL)) == 0); // wait for PLL to become stable
     
   //now switch to PLL source
-  RCC_CFGR |= (0b000101 << 10UL) | 2UL; // set APB1(low) to 4 (84Mhz/4) APB2(hi) to 1 (84MHz) and switch to PLL source
+  RCC_CFGR |= (0b100101 << 10UL) | 2UL; // set APB1(low) to 4 (64Mhz/4) APB2(hi) to 2 (32MHz) and switch to PLL source (fits ADC)
   DSB
   //while((RCC_CR & 0b1100) != 0b1000); // wait for switch (not sure if this step is needed)
   
   //---setupPORTS---setupPORTS---setupPORTS---setupPORTS---setupPORTS---setupPORTS---setupPORTS
 
-  RCC_AHB1ENR = 3 | (1 << 22UL); // GPIOA, GPIOB, DMA2 ENABLE
-  RCC_APB2ENR = (1 << 14UL) | (1 << 4UL); // ENABLE SYSCFG, USART1
+  RCC_AHB1ENR = 7 | (1 << 22UL); // GPIOA, GPIOB, GPIOC, DMA2 ENABLE
+  //RCC_AHB1ENR = 3 | (1 << 22UL); // GPIOA, GPIOB, DMA2 ENABLE
+
+  RCC_APB2ENR = (1 << 14UL) | (1 << 4UL) | (1 << 8UL); // ENABLE SYSCFG, USART1, ADC1
+  //RCC_APB2ENR = (1 << 14UL) | (1 << 4UL); // ENABLE SYSCFG, USART1
+
   RCC_APB1ENR = (1 << 2UL); // ENABLE TIM4
   DSB
   
@@ -241,7 +310,11 @@ int reset() {
   //PA0 as input
   GPIOA->MODER &= ~(3U); // input mode
   GPIOA->PUPDR &= ~(3U); // reset
+  
+  //theoretically we can leave it floating because the borad has it's own pullup 4k7
+  //but without it everything hangs (hard fault handler still works though)
   GPIOA->PUPDR |=  (1U); // pull-up
+  
   DSB
 
   SYSCFG_EXTICR1 = 0; //? it is already 0, no?
@@ -254,12 +327,14 @@ int reset() {
   TIM4->CR1 = (uint16_t) 0;
   TIM4->CR1 |= (uint16_t) 0b10000100;
   TIM4->DIER = (uint16_t) 1;
-  TIM4->PSC = (uint16_t) 0xf; // 64MHz / (PSC(15)+1) / APB1PRE(4) * (APB1PRE == 1 ? 1 : 2) = 2 MHz
+  //TIM4->PSC = (uint16_t) 0xf; // 64MHz / (PSC(15)+1) / APB1PRE(4) * (APB1PRE == 1 ? 1 : 2) = 2 MHz
+  TIM4->PSC = (uint16_t) 0xff; // 2 Mhz/16
   TIM4->ARR = 31;
 
   NVIC_ISER0 = ((1 << 6UL) | (1 << 30UL)); // 6 is EXTI0, 30 is TIM4 
   NVIC_ICPR0 = NVIC_ISER0;
   NVIC_IP[6UL] = (uint8_t) 80;
+  NVIC_IP[30UL] = (uint8_t) 70; // let the TIM4 be prioritized
   DSB
 
   //configure USART
@@ -274,11 +349,20 @@ int reset() {
   GPIOA->AFRH |= (0b0111 << 4); // AF7 to AFRH9
   GPIOA->AFRH |= (0b0111 << 8); // AF7 to AFRH10
 
+  GPIOC->MODER = 3UL | (3UL << 2UL);
+  GPIOC->PUPDR = 0;
+
   DSB
   delay(5000);
-  USART1->BRR = 34 * 16 + 11; // 115200 : 555 Mantissa = 34, Fraction = 11
+  
+  //32MHz
+  USART1->BRR = 278;//34 * 16 + 11; // 115200 : 555 Mantissa = 34, Fraction = 11
+  
+  //64MHz
+  //USART1->BRR = 34 * 16 + 11; // 115200 : 555 Mantissa = 34, Fraction = 11
   //USART1->BRR = 69 * 16 + 7; // 56700 : 1111
-  //USART1->BRR = 104 * 16 + 2; // 19200 : 1666
+  //USART1->BRR = 104 * 16 + 2; // 38400 : 1666
+  
   //Tx/Rx baud = fCK / (16 * USARTDIV) = fCK / (16 * DIV_Mantissa + DIV_Fraction)
   //Tx/Rx baud = 115315
   USART1->CR1 |= 0b1010000001100UL; // M, PCE, TX, RX (I do not understand why M is enabled, without it it sort of works but receiver with parity control does not receive correct data)
@@ -299,7 +383,31 @@ int reset() {
   DMA2->streams[5].SPAR = (uint32_t) &(USART1->DR);
   DMA2->streams[5].SM0AR = (uint32_t) DMA_rx;
   
+  //ADC1 setup
+  ADC1->SMPR2 = 0;
+  ADC1->SMPR1 = 3UL | (3UL << 3UL) | (3UL << 24UL);
   
+  //ADC1->CR2 = 1 << 10UL; // EOCS=1
+  ADC1->SQR1 = (2 << 20UL); // three conversions
+  ADC1->SQR2 = 0;
+  ADC1->SQR3 = (18 << 10UL) | (10 << 5UL) | 11;//(1 << 5UL) | (18 << 10UL); //0 1 and 16 (therm) channels
+  //ADC1->JSQR = 0UL;
+  ADC_CCR = (0b00 << 16UL) | (1 << 23UL); // ADCPRE=8 but default 00 = 2 should be okay too + therm sensor
+  
+  ADC1->HTR = 0x00000FFF;
+  ADC1->LTR = 0x00000000;
+  
+  ADC1->CR2 = 0;
+  ADC1->CR2 |= (1 << 10UL); // EOCS
+  
+  ADC1->CR1 = 0;
+  ADC1->CR1 |= (1 << 8UL); // SCAN MODE
+  
+  ADC1->CR2 |= 1;
+  
+  for (volatile int i=0; i<11000; i++); 
+  //DSB
+    
   //---MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP--
   
   TIM4->CR1 |= (uint16_t) 1;
@@ -341,7 +449,7 @@ int reset() {
   for(int i=0;i<DMA_rx_sz;i++)
     DMA_rx[i] = ' ';
 
-/*  
+/*
   DMA_tx[0]  = 0b00100001; //0x21
   DMA_tx[1]  = 0b00010001; //0x11
   DMA_tx[2]  = 0b00001001; //0x09
@@ -376,7 +484,7 @@ int reset() {
       sent_id = 0;
     */
 
-/*
+    /*
       if((DMA2->streams[7].SCR & 1) == 0) {
         DMA2->streams[7].SNDTR = 16;
         DMA2->HIFCR |= ((0b1111 << 24UL) | (1 << 22UL)); // huh it is really important to clear those! 
@@ -384,23 +492,36 @@ int reset() {
         while((DMA2->streams[7].SCR & 1) == 0); //not sure if needed
         off = 5000;
       }
-*/
+    */
 
 
     if((DMA2->streams[5].SCR & 1) == 0) {
-      DMA2->streams[5].SNDTR = 16;
+      DMA2->streams[5].SNDTR = 32;
       DMA2->HIFCR |= ((0b1111 << 8UL) | (1 << 6UL)); // huh it is really important to clear those! 
       DMA2->streams[5].SCR |= 1; // enable stream
       while((DMA2->streams[5].SCR & 1) == 0); //not sure if needed
 
+      bool adc = false;
       if(USARTrxReady) {
         if(DMA_rx[0]=='m' && DMA_rx[1]=='s' && DMA_rx[2]=='g') {
-          for(int i=0;i<16;i++)
+          for(int i = 0; i < 32; i++)
             DMA_tx[i] = msg[i];
         }
-        else
+        else if (DMA_rx[0]=='A' && DMA_rx[1]=='D' && DMA_rx[2]=='C') {
+          uint8_t cycles = DMA_rx[3] < 0x3A ? DMA_rx[3] - 48 : DMA_rx[3] - 55;
+          ADC1->SMPR1 &= ~(0b111111 | (0b111 << 24UL));
+          ADC1->SMPR1 |= cycles | (cycles << 3UL) | (cycles << 24UL);
+          /*
+          if(DMA_rx[4]=='E')
+            ADC1->CR2 |= (1 << 10UL);
+          else
+            ADC1->CR2 &= ~(1 << 10UL);
+          */
+          adc = true;
+          
+        } else
         {
-          for(int i=0;i<16;i++) {
+          for(int i = 0; i < 32; i++) {
             if(DMA_rx[i] >= 97)
               DMA_tx[i] = DMA_rx[i] - 32;
             else
@@ -409,14 +530,39 @@ int reset() {
         }
       }
 
+      if(adc) {
+        //begin getting data from ADC
+        ADC1->SR &= ~(1 << 1UL); //clear EOC flag
+        ADC1->CR2 |= (1 << 30UL); // this bit is set by software to start the conversion and cleared by hardware as soon as the conversion starts
+
+        //while((ADC1->CR2 & (1 << 30UL)) != 0); //so wait for conversion to start (expected to be a small delay)
+        //...conversion...
+        for(int conv=0;conv<3;conv++)
+        {
+          unsigned int EOC_0_count = 0;
+          while((ADC1->SR & (1 << 1UL)) == 0) //wait for conversion to end (this is main conversion delay)
+            EOC_0_count++;
+          ADC1->SR &= ~((1<<4UL) | (1<<1UL)); //clear flags
+          uint32_t adcdata = ADC1->DR;
+          uint32_t offset = conv*5;
+          DMA_tx[4+offset] = (ADC1->SR & (1<<5UL)) ? 0xFF : 0x88;
+          DMA_tx[2+offset] = EOC_0_count & 0xff;
+          DMA_tx[3+offset] = (EOC_0_count >> 8) & 0xff;
+          DMA_tx[0+offset] = ((uint8_t*) &adcdata)[0];
+          DMA_tx[1+offset] = ((uint8_t*) &adcdata)[1];
+        }
+        
+        //end getting data from ADC
+      }
+      
       if((DMA2->streams[7].SCR & 1) == 0 && USARTrxReady) {
         //USART1->SR &= ~(1<<6UL); // clear the TC
-        DMA2->streams[7].SNDTR = 16;
+        DMA2->streams[7].SNDTR = 32;
         DMA2->HIFCR |= ((0b1111 << 24UL) | (1 << 22UL)); // huh it is really important to clear those! 
         DMA2->streams[7].SCR |= 1; // enable stream
         while((DMA2->streams[7].SCR & 1) == 0); //not sure if needed
       }
-
+      
       off = 5000;
       USARTrxReady = true;
     }
