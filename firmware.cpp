@@ -35,6 +35,7 @@ uint32_t ny;
 
 uint8_t* DMA_rx;
 uint8_t* DMA_tx;
+uint16_t* ADC_data; // 6 uint16_t-s (double bufferer 3 values)
 int16_t* IA_TABLE_NORMAL; // section for dynamic advance correction vs (MAP, RPM). this is convenient for tuning. have to be written to flash (internal or external) after tuning is done   
 int16_t* IA_TABLE_GAS; // same for gas map    
 uint16_t* RPM; // EXTI fills this up using TIMER value
@@ -46,7 +47,8 @@ void allocate_memory() {
 //  DMA_rx = (uint8_t*) HEAP;
   DMA_rx = (uint8_t*) &__gcc_RAM_end__;
   DMA_tx = DMA_rx + DMA_rx_sz; 
-  IA_TABLE_NORMAL = (int16_t*) DMA_tx + DMA_tx_sz;
+  ADC_data = (uint16_t*) DMA_tx + DMA_tx_sz;
+  IA_TABLE_NORMAL = (int16_t*) (ADC_data + 6);
   IA_TABLE_GAS = IA_TABLE_NORMAL + nx * ny * sizeof(uint16_t);    
   RPM = (uint16_t*) IA_TABLE_GAS + nx * ny * sizeof(uint16_t);
   MAP = RPM + sizeof(uint16_t);
@@ -379,9 +381,19 @@ int reset() {
   //0001 0100 0000 1100;
   
   DMA2->streams[5].SCR = 0;
-  DMA2->streams[5].SCR = (0b100 << 25UL) | (0b00 << 6UL) | (1 << 10UL);//| (1 << 8UL);// | (1 << 5UL); // select channel 4 for stream 7 (USART1 TX) , direction: memory-to-peripherial, memory increment, circ, periferial controls the transfer
+  DMA2->streams[5].SCR = (0b100 << 25UL) | (0b00 << 6UL) | (1 << 10UL);//| (1 << 8UL);// | (1 << 5UL); // select channel 4 for stream 7 (USART1 TX) , direction: peripherial-to-memory, memory increment, circ, periferial controls the transfer
   DMA2->streams[5].SPAR = (uint32_t) &(USART1->DR);
   DMA2->streams[5].SM0AR = (uint32_t) DMA_rx;
+
+
+  DMA2->streams[4].SCR = 0;
+  DMA2->streams[4].SCR = (1 << 8UL) | (1 << 18UL) | (0b01 << 13UL) | (0b01 << 11UL) | (0b000 << 25UL) | (0b00 << 6UL) | (1 << 10UL);
+  
+  DMA2->streams[4].SPAR = (uint32_t) &(ADC1->DR);
+  DMA2->streams[4].SM0AR = (uint32_t) ADC_data;
+  DMA2->streams[4].SM1AR = (uint32_t) (ADC_data + 3);
+  DMA2->streams[4].SNDTR = 3;
+  DMA2->streams[4].SCR |= 1;
   
   //ADC1 setup
   ADC1->SMPR2 = 0;
@@ -400,6 +412,9 @@ int reset() {
   ADC1->CR2 = 0;
   ADC1->CR2 |= (1 << 10UL); // EOCS
   
+  ADC1->CR2 |= (1 << 8UL); // DMA
+  ADC1->CR2 |= (1 << 9UL); // DDS
+    
   ADC1->CR1 = 0;
   ADC1->CR1 |= (1 << 8UL); // SCAN MODE
   
@@ -531,27 +546,25 @@ int reset() {
       }
 
       if(adc) {
+        
         //begin getting data from ADC
         ADC1->SR &= ~(1 << 1UL); //clear EOC flag
         ADC1->CR2 |= (1 << 30UL); // this bit is set by software to start the conversion and cleared by hardware as soon as the conversion starts
 
-        //while((ADC1->CR2 & (1 << 30UL)) != 0); //so wait for conversion to start (expected to be a small delay)
-        //...conversion...
-        for(int conv=0;conv<3;conv++)
-        {
-          unsigned int EOC_0_count = 0;
-          while((ADC1->SR & (1 << 1UL)) == 0) //wait for conversion to end (this is main conversion delay)
-            EOC_0_count++;
-          ADC1->SR &= ~((1<<4UL) | (1<<1UL)); //clear flags
-          uint32_t adcdata = ADC1->DR;
-          uint32_t offset = conv*5;
-          DMA_tx[4+offset] = (ADC1->SR & (1<<5UL)) ? 0xFF : 0x88;
-          DMA_tx[2+offset] = EOC_0_count & 0xff;
-          DMA_tx[3+offset] = (EOC_0_count >> 8) & 0xff;
-          DMA_tx[0+offset] = ((uint8_t*) &adcdata)[0];
-          DMA_tx[1+offset] = ((uint8_t*) &adcdata)[1];
+        bool tgt = DMA2->streams[4].SCR & (1 << 19UL);
+        for(int conv = 0; conv < 6; conv++)
+          DMA_tx[conv] = ((uint8_t*) (ADC_data + (tgt ? 3 : 0)))[conv];
+        DMA_tx[6] = tgt ? 0xff : 0x88;
+        DMA_tx[7] = (ADC1->CR2 & (1 << 8UL)) ? 0xff : 0x88;
+        DMA_tx[8] = (uint8_t) DMA2->streams[4].SNDTR;
+        DMA_tx[9] = (ADC1->SR & (1 << 1UL)) ? 0xff : 0x88;
+        DMA_tx[10] = (uint8_t) (ADC1->DR & 0xff);
+        DMA_tx[11] = (uint8_t) ((ADC1->DR >> 8) & 0xff);
+        DMA_tx[12] = (ADC1->SR & (1 << 5UL)) ? 0xff : 0x88;
+        if(ADC1->SR & (1 << 5UL)) {
+          ADC1->SR &= ~(1 << 5UL);
+          DMA2->streams[4].SNDTR = 3;
         }
-        
         //end getting data from ADC
       }
       
