@@ -138,7 +138,10 @@ typedef struct {
   uint32_t DMAR; //(BASE+0x4C)) //p362 DMA address for full transfer
 } TIM;
 
+#define TIM2      ((volatile TIM*)(PERIPH_BASE+0x000))
+#define TIM3      ((volatile TIM*)(PERIPH_BASE+0x400))
 #define TIM4      ((volatile TIM*)(PERIPH_BASE+0x800))
+#define TIM5      ((volatile TIM*)(PERIPH_BASE+0xC00))
 
 #define USART1_BASE    (PERIPH_BASE + 0x11000)
 typedef struct {

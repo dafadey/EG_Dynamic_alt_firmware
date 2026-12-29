@@ -59,6 +59,7 @@ void allocate_memory() {
 int reset(void);
 void CPS(void); // crankshaft position sensor
 void TIM_int(void); // timer interrupt
+void TIM3_int(void); // timer interrupt
 
 void small_delay()
 {
@@ -149,7 +150,6 @@ unsigned long *vector_table[] __attribute__((section(".vector_table"))) =
     (unsigned long *) stub,        // 4 0x050 halt as FLASH
     (unsigned long *) stub,        // 5 0x054 halt as RCC
     (unsigned long *) CPS,         // 6 0x058 halt as EXTI0
-//    (unsigned long *) stub,         // 6 0x058 halt as EXTI0
     (unsigned long *) stub,        // 7 0x05C halt as EXTI1
     (unsigned long *) stub,        // 8 0x060 halt as EXTI2
     (unsigned long *) stub,        // 9 0x064 halt as EXTI3
@@ -161,18 +161,18 @@ unsigned long *vector_table[] __attribute__((section(".vector_table"))) =
     (unsigned long *) stub,        //15 0x07C halt as DMA1_cha5
     (unsigned long *) stub,        //16 0x080 halt as DMA1_cha6
     (unsigned long *) stub,        //17 0x084 halt as DMA1_cha7
-    (unsigned long *) stub,        //18 0x088 halt as ADC1 ADC2
-    (unsigned long *) stub,        //19 0x08C halt as CAN1 TX
-    (unsigned long *) stub,        //20 0x090 halt as CAN1 RX0
-    (unsigned long *) stub,        //21 0x094 halt as CAN1 RX1
-    (unsigned long *) stub,        //22 0x098 halt as CAN1 SCE
+    (unsigned long *) stub,        //18 0x088 halt as ADC1
+    (unsigned long *) stub,        //19 0x08C halt as ADC1
+    (unsigned long *) stub,        //20 0x090 halt as ADC1
+    (unsigned long *) stub,        //21 0x094 halt as ADC1
+    (unsigned long *) stub,        //22 0x098 halt as ADC1
     (unsigned long *) stub,        //23 0x09C halt as EXTI9-5
     (unsigned long *) stub,        //24 0x0A0 halt as TIM1 Br
     (unsigned long *) stub,        //25 0x0A4 halt as TIM1 Upd
     (unsigned long *) stub,        //26 0x0A8 halt as TIM1 Trig
     (unsigned long *) stub,        //27 0x0AC halt as TIM1 CapCompare
     (unsigned long *) stub,        //28 0x0B0 halt as TIM2
-    (unsigned long *) stub,        //29 0x0B4 halt as TIM3
+    (unsigned long *) TIM3_int,        //29 0x0B4 halt as TIM3
     (unsigned long *) TIM_int,     //30 0x0B8 halt as TIM4
     (unsigned long *) stub,        //31 0x0BC halt as I2C1_EV
     (unsigned long *) stub,        //32 0x0C0 halt as I2C1_ER
@@ -181,6 +181,20 @@ unsigned long *vector_table[] __attribute__((section(".vector_table"))) =
     (unsigned long *) stub,        //35 0x0CC halt as SPI1
     (unsigned long *) stub,        //36 0x0D0 halt as SPI2
     (unsigned long *) stub,        //37 0x0D4 halt as USART1
+    (unsigned long *) stub,        //38 0x0D8 halt as USART2
+    (unsigned long *) stub,        //39 0x0DC halt as EXTI15
+    (unsigned long *) stub,        //40 0x0E0 halt as EXTI10
+    (unsigned long *) stub,        //41 0x0E4 halt as EXTI17
+    (unsigned long *) stub,        //42 0x0E8 halt as EXTI18
+    (unsigned long *) stub,        //43 0x0EC halt as EXTI18/USB-OTG:0
+    (unsigned long *) stub,        //44 0x0F0 halt as EXTI18/USB-OTG:1
+    (unsigned long *) stub,        //45 0x0F4 halt as EXTI18/USB-OTG:2
+    (unsigned long *) stub,        //46 0x0F8 halt as EXTI18/USB-OTG:3
+    (unsigned long *) stub,        //47 0x0FC halt as DMA1:stream7
+    (unsigned long *) stub,        //48 0x100 halt as DMA1:stream7 ?
+    (unsigned long *) stub,        //49 0x104 halt as SDIO ?
+    (unsigned long *) stub,        //50 0x108 halt as TIM5
+
 };
 
 void TIM_int() {
@@ -195,6 +209,20 @@ void TIM_int() {
     timState = 0;
   }
 }
+
+void TIM3_int() {
+  static int timState=0;
+  TIM3->SR = 0;
+          
+  if(timState == 0) {
+    GPIOB->ODR &= ~(1 << 12UL);
+    timState = 1;
+  } else {
+    GPIOB->ODR |= (1 << 12UL);
+    timState = 0;
+  }
+}
+
 
 void CPS() {
   static int count=0;
@@ -298,7 +326,10 @@ int reset() {
   RCC_APB2ENR = (1 << 14UL) | (1 << 4UL) | (1 << 8UL); // ENABLE SYSCFG, USART1, ADC1
   //RCC_APB2ENR = (1 << 14UL) | (1 << 4UL); // ENABLE SYSCFG, USART1
 
-  RCC_APB1ENR = (1 << 2UL); // ENABLE TIM4
+  //RCC_APB1ENR |= (1 << 3UL); // ENABLE TIM5
+  RCC_APB1ENR |= (1 << 2UL); // ENABLE TIM4
+  RCC_APB1ENR |= (1 << 1UL); // ENABLE TIM3
+  //RCC_APB1ENR |= 1; // ENABLE TIM2
   DSB
   
   GPIOA->MODER = (0b01 << 4UL);
@@ -326,17 +357,31 @@ int reset() {
   EXTI_RTSR |= 1;
   EXTI_FTSR |= 1;
 
+
+//TIM4 setup
   TIM4->CR1 = (uint16_t) 0;
   TIM4->CR1 |= (uint16_t) 0b10000100;
   TIM4->DIER = (uint16_t) 1;
   //TIM4->PSC = (uint16_t) 0xf; // 64MHz / (PSC(15)+1) / APB1PRE(4) * (APB1PRE == 1 ? 1 : 2) = 2 MHz
-  TIM4->PSC = (uint16_t) 0xff; // 2 Mhz/16
+  TIM4->PSC = (uint16_t) 0xff; // 2 Mhz/256
   TIM4->ARR = 31;
 
-  NVIC_ISER0 = ((1 << 6UL) | (1 << 30UL)); // 6 is EXTI0, 30 is TIM4 
+
+//TIM3 setup
+  TIM3->CR1 = (uint16_t) 0;
+  TIM3->CR1 |= (uint16_t) 0b10000100;
+  TIM3->DIER = (uint16_t) 0;//1;
+  //TIM3->PSC = (uint16_t) 0xf; // 64MHz / (PSC(15)+1) / APB1PRE(4) * (APB1PRE == 1 ? 1 : 2) = 2 MHz
+  TIM3->PSC = (uint16_t) 0xfff; // 2 Mhz/4096
+  TIM3->ARR = 1024;
+  TIM3->CR2 |= (0b010 << 4UL);
+  //TIM3->EGR |= 1;
+
+  NVIC_ISER0 = (1 << 6UL) | (1 << 30UL);// | (1 << 29UL); // 6 is EXTI0, 30 is TIM4 
   NVIC_ICPR0 = NVIC_ISER0;
   NVIC_IP[6UL] = (uint8_t) 80;
   NVIC_IP[30UL] = (uint8_t) 70; // let the TIM4 be prioritized
+  //NVIC_IP[29UL] = (uint8_t) 255; // let TIM3 be the last
   DSB
 
   //configure USART
@@ -418,6 +463,8 @@ int reset() {
   ADC1->CR1 = 0;
   ADC1->CR1 |= (1 << 8UL); // SCAN MODE
   
+  ADC1->CR2 |= (1 << 28UL) | (0b1000 << 24UL); // TIM3 TRGO
+
   ADC1->CR2 |= 1;
   
   for (volatile int i=0; i<11000; i++); 
@@ -426,6 +473,8 @@ int reset() {
   //---MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP--
   
   TIM4->CR1 |= (uint16_t) 1;
+
+  TIM3->CR1 |= (uint16_t) 1;
 
   DMA_tx[0]  = ((uint32_t)(&(DMA2->streams[7].SCR)) >> 24) & 0xff;
   DMA_tx[1]  = ((uint32_t)(&(DMA2->streams[7].SCR)) >> 16) & 0xff;
@@ -548,8 +597,8 @@ int reset() {
       if(adc) {
         
         //begin getting data from ADC
-        ADC1->SR &= ~(1 << 1UL); //clear EOC flag
-        ADC1->CR2 |= (1 << 30UL); // this bit is set by software to start the conversion and cleared by hardware as soon as the conversion starts
+        //ADC1->SR &= ~(1 << 1UL); //clear EOC flag
+        //ADC1->CR2 |= (1 << 30UL); // this bit is set by software to start the conversion and cleared by hardware as soon as the conversion starts
 
         bool tgt = DMA2->streams[4].SCR & (1 << 19UL);
         for(int conv = 0; conv < 6; conv++)
