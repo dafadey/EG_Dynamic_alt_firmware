@@ -42,6 +42,10 @@ uint16_t* RPM; // EXTI fills this up using TIMER value
 uint16_t* MAP; // comes from ADC, MAP line
 uint16_t* TPS; // comes from ADC, TPS line
 
+uint16_t rCSP; // real crankshaft position
+uint16_t rCSPmax; // max notches count 
+uint16_t rCSPerrors;
+
 void allocate_memory() {
   ENTER_CRITICAL // in case reallocation is executed during normal operation
 //  DMA_rx = (uint8_t*) HEAP;
@@ -59,7 +63,6 @@ void allocate_memory() {
 int reset(void);
 void CPS(void); // crankshaft position sensor
 void TIM_int(void); // timer interrupt
-void TIM3_int(void); // timer interrupt
 
 void small_delay()
 {
@@ -172,7 +175,7 @@ unsigned long *vector_table[] __attribute__((section(".vector_table"))) =
     (unsigned long *) stub,        //26 0x0A8 halt as TIM1 Trig
     (unsigned long *) stub,        //27 0x0AC halt as TIM1 CapCompare
     (unsigned long *) stub,        //28 0x0B0 halt as TIM2
-    (unsigned long *) TIM3_int,        //29 0x0B4 halt as TIM3
+    (unsigned long *) stub,        //29 0x0B4 halt as TIM3
     (unsigned long *) TIM_int,     //30 0x0B8 halt as TIM4
     (unsigned long *) stub,        //31 0x0BC halt as I2C1_EV
     (unsigned long *) stub,        //32 0x0C0 halt as I2C1_ER
@@ -210,37 +213,60 @@ void TIM_int() {
   }
 }
 
-void TIM3_int() {
-  static int timState=0;
-  TIM3->SR = 0;
-          
-  if(timState == 0) {
-    GPIOB->ODR &= ~(1 << 12UL);
-    timState = 1;
-  } else {
-    GPIOB->ODR |= (1 << 12UL);
-    timState = 0;
-  }
+//convenient zero code wrapper for current time
+//TIM2 ought ot make no interrupt it is 32 bit and is just a real time reference 
+//my intention is to use it for engine per cylinder health diagnostics and
+//for initial setup of crankshaft notch position
+#define TIME ((uint32_t) TIM2->CNT)
+
+bool find_notch() {
+  static uint32_t tp =0x0fffffff;
+  static uint32_t dtp=0x0fffffff;
+  uint32_t tc = TIME;
+  uint32_t dt = tc - tp;
+  bool res = false;
+  if(dt > (dtp << 1) + (dtp >> 1))
+    res = true;
+  tp = tc;
+  dtp = dt;
+  return res;
 }
 
-
 void CPS() {
-  static int count=0;
-	static int state=0;
+  //static int count=0;
+	//static int state=0;
   if((EXTI_PR & 1) == 1) {
-/*
-This register is write-1-to-clear (W1C), so never use |= on it — you would clear all pending flags that happen to be 1, including ones from other lines that arrived between the read and the write. Use a direct assignment with only the bit you intend to clear.
-*/
+    //find notch
+    if(find_notch()) {
+      rCSPmax = rCSP;
+      if(rCSPmax != 57)
+        rCSPerrors++;
+      rCSP = 0;
+    } else
+      rCSP++;
+    //end find notch
 
-    if(count % 11 == 0) {
-      if(state % 2 == 0 )
-        GPIOB->ODR |= (1 << 12UL);
-      else
-        GPIOB->ODR &= ~(1 << 12UL);
-    }
-    count++;
-    state++;
+    if(rCSP == 0)
+      GPIOB->ODR |= (1 << 12UL);
+    else
+      GPIOB->ODR &= ~(1 << 12UL);
+    //if(count % 11 == 0) {
+    //  if(state % 2 == 0 )
+    //    GPIOB->ODR |= (1 << 12UL);
+    //  else
+    //    GPIOB->ODR &= ~(1 << 12UL);
+    //}
+    //count++;
+    //state++;
+    //for(volatile int j=0;j<133;j++);
     EXTI_PR = 1; // reset corresponding pending bit (first bit in our case)
+
+//This register is write-1-to-clear (W1C), so never use |= on it — you would clear all
+//pending flags that happen to be 1, including ones from other lines that arrived between
+//the read and the write. Use a direct assignment with only the bit you intend to clear.
+//WAT???!
+//i am sure there is no instruction to write only 1 bit, and |= will work the same way except for reading the value first
+
   }
   DSB
   NOP
@@ -274,7 +300,6 @@ int reset() {
     volatile uint8_t zero = 0;
     for(; to < (uint32_t) &__gcc_RAM_end__; to++)
       *((uint8_t*) to) = zero;
-
   }
   
   DMA_tx_sz = 32;
@@ -292,13 +317,15 @@ int reset() {
   
   //---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK
 
-  FLASH_ACR |= 0b100000010; // prefetch + three wait states
+  //FLASH_ACR |= 0b100000010; // prefetch_enable[8], two_wait_states[3:0]
+  FLASH_ACR |= 0b000000100; // prefetch_disable[8], two_wait_states[3:0]
   DSB
   
 	//switch to HSE
   RCC_CR |= (1 << 16UL); //HSE ON
   while((RCC_CR & (1 << 17UL)) == 0); // wait for HSE to become stable
-   
+  
+  //setup multipliers for AHB APB1 APB2
   //PLLOUT = HSE / M * N / P;
   const uint32_t PLL_M = 4; // M = 4 in [2...63] (8 MHz / 4 = 2 = recomended VCO input)
   const uint32_t PLL_N = 192; // N = in [192...432]
@@ -329,6 +356,7 @@ int reset() {
   //RCC_APB1ENR |= (1 << 3UL); // ENABLE TIM5
   RCC_APB1ENR |= (1 << 2UL); // ENABLE TIM4
   RCC_APB1ENR |= (1 << 1UL); // ENABLE TIM3
+  RCC_APB1ENR |= 1; // ENABLE TIM2
   //RCC_APB1ENR |= 1; // ENABLE TIM2
   DSB
   
@@ -355,8 +383,7 @@ int reset() {
 
   EXTI_IMR |= 1;
   EXTI_RTSR |= 1;
-  EXTI_FTSR |= 1;
-
+  //EXTI_FTSR |= 1;
 
 //TIM4 setup
   TIM4->CR1 = (uint16_t) 0;
@@ -366,7 +393,6 @@ int reset() {
   TIM4->PSC = (uint16_t) 0xff; // 2 Mhz/256
   TIM4->ARR = 31;
 
-
 //TIM3 setup
   TIM3->CR1 = (uint16_t) 0;
   TIM3->CR1 |= (uint16_t) 0b10000100;
@@ -375,7 +401,15 @@ int reset() {
   TIM3->PSC = (uint16_t) 0xfff; // 2 Mhz/4096
   TIM3->ARR = 1024;
   TIM3->CR2 |= (0b010 << 4UL);
-  //TIM3->EGR |= 1;
+
+//TIM2 setup
+  TIM2->CR1 = (uint16_t) 0;
+  TIM2->CR1 |= (uint16_t) 0b10000100;
+  TIM2->DIER = (uint16_t) 0;//1;
+  //TIM3->PSC = (uint16_t) 0xf; // 64MHz / (PSC(15)+1) / APB1PRE(4) * (APB1PRE == 1 ? 1 : 2) = 2 MHz
+  TIM2->PSC = (uint16_t) 0xff; // 2 Mhz/256
+  TIM2->ARR = 0xffffffff;
+  TIM2->CR2 |= (0b010 << 4UL);
 
   NVIC_ISER0 = (1 << 6UL) | (1 << 30UL);// | (1 << 29UL); // 6 is EXTI0, 30 is TIM4 
   NVIC_ICPR0 = NVIC_ISER0;
@@ -471,10 +505,9 @@ int reset() {
   //DSB
     
   //---MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP----MAIN-LOOP--
-  
   TIM4->CR1 |= (uint16_t) 1;
-
   TIM3->CR1 |= (uint16_t) 1;
+  TIM2->CR1 |= (uint16_t) 1;
 
   DMA_tx[0]  = ((uint32_t)(&(DMA2->streams[7].SCR)) >> 24) & 0xff;
   DMA_tx[1]  = ((uint32_t)(&(DMA2->streams[7].SCR)) >> 16) & 0xff;
@@ -534,6 +567,8 @@ int reset() {
 
   //int sent_id=0;
 
+  rCSPerrors = 0;
+
   bool USARTrxReady = false;
   
   int SNDTR5_prev = DMA2->streams[5].SNDTR;
@@ -583,8 +618,12 @@ int reset() {
           */
           adc = true;
           
-        } else
-        {
+        } else if (DMA_rx[0]=='T' && DMA_rx[1]=='I' && DMA_rx[2]=='M') {
+          DMA_tx[0] = (uint8_t) (TIME & 0xffUL);
+          DMA_tx[1] = (uint8_t) ((TIME >> 8UL) & 0xffUL);
+          DMA_tx[2] = (uint8_t) ((TIME >> 16UL) & 0xffUL);
+          DMA_tx[3] = (uint8_t) ((TIME >> 24UL) & 0xffUL);
+        } else {
           for(int i = 0; i < 32; i++) {
             if(DMA_rx[i] >= 97)
               DMA_tx[i] = DMA_rx[i] - 32;
@@ -610,6 +649,10 @@ int reset() {
         DMA_tx[10] = (uint8_t) (ADC1->DR & 0xff);
         DMA_tx[11] = (uint8_t) ((ADC1->DR >> 8) & 0xff);
         DMA_tx[12] = (ADC1->SR & (1 << 5UL)) ? 0xff : 0x88;
+        DMA_tx[13] = (rCSPmax & 0xff);
+        DMA_tx[14] = ((rCSPmax >> 8) & 0xff);
+        DMA_tx[15] = (rCSPerrors & 0xff);
+        DMA_tx[16] = ((rCSPerrors >> 8) & 0xff);
         if(ADC1->SR & (1 << 5UL)) {
           ADC1->SR &= ~(1 << 5UL);
           DMA2->streams[4].SNDTR = 3;
@@ -675,10 +718,10 @@ int reset() {
 
     delay(5000+DMA2->streams[5].SNDTR*1333);
 
-    GPIOB->ODR &= ~(1 << 12UL);
+    //GPIOB->ODR &= ~(1 << 12UL);
     delay(off);
 
-    GPIOB->ODR |= (1 << 12UL);
+    //GPIOB->ODR |= (1 << 12UL);
   }
   
 }
