@@ -317,8 +317,8 @@ int reset() {
   
   //---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK---setupCLOCK
 
-  //FLASH_ACR |= 0b100000010; // prefetch_enable[8], two_wait_states[3:0]
-  FLASH_ACR |= 0b000000100; // prefetch_disable[8], two_wait_states[3:0]
+  FLASH_ACR |= 0b100000010; // prefetch_enable[8], two_wait_states[3:0]
+  //FLASH_ACR |= 0b000000100; // prefetch_disable[8], four_wait_states[3:0]
   DSB
   
 	//switch to HSE
