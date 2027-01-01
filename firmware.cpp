@@ -233,8 +233,6 @@ bool find_notch() {
 }
 
 void CPS() {
-  //static int count=0;
-	//static int state=0;
   if((EXTI_PR & 1) == 1) {
     //find notch
     if(find_notch()) {
@@ -250,15 +248,7 @@ void CPS() {
       GPIOB->ODR |= (1 << 12UL);
     else
       GPIOB->ODR &= ~(1 << 12UL);
-    //if(count % 11 == 0) {
-    //  if(state % 2 == 0 )
-    //    GPIOB->ODR |= (1 << 12UL);
-    //  else
-    //    GPIOB->ODR &= ~(1 << 12UL);
-    //}
-    //count++;
-    //state++;
-    //for(volatile int j=0;j<133;j++);
+
     EXTI_PR = 1; // reset corresponding pending bit (first bit in our case)
 
 //This register is write-1-to-clear (W1C), so never use |= on it — you would clear all
@@ -268,6 +258,7 @@ void CPS() {
 //i am sure there is no instruction to write only 1 bit, and |= will work the same way except for reading the value first
 
   }
+  //TODO: may be these nop-s, are not needed anymore after VCAP_1 fix
   DSB
   NOP
   NOP
@@ -285,6 +276,7 @@ int reset() {
   return main();
 }
 */
+
 extern uint8_t* __data_start__;
 extern uint8_t* __data_end__;
 extern uint8_t* __text_end__;

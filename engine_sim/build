@@ -1,0 +1,14 @@
+#!/bin/bash
+echo cleaning
+rm -f prog.elf
+rm -f prog.o
+rm -f prog.elf
+rm -f prog.bin
+echo compiling
+#-fsanitize=undefined
+arm-none-eabi-g++ -O1 -c -fno-common -mcpu=cortex-m3 -mthumb $1 -o prog.o
+echo linking
+arm-none-eabi-ld -T linker.ld -o prog.elf prog.o
+#rm main.o
+arm-none-eabi-objcopy -O binary -j .text prog.elf prog.bin
+arm-none-eabi-objdump -D prog.elf > prog.dis
